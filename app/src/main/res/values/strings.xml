@@ -7,10 +7,54 @@
     <string name="paste_from_clipboard">Paste</string>
     <string name="clear_text">Clear</string>
     <string name="share_text">Share</string>
-    <string name="text_placeholder">Type, dictate, or paste notes here…\n\nYour text is automatically copied to the clipboard whenever you exit the app.</string>
-    <string name="auto_copy_active">Auto-copy on exit is active</string>
-    <string name="auto_copy_desc">Exiting via Home, Back, or App Switcher will instantly copy this text to clipboard.</string>
-    <string name="recent_copies">Recent Copies</string>
-    <string name="no_recent_copies">No recent clippings yet</string>
-</resources>
+    <string name="text_placeholder">Type or paste multiple lines here…\n\nYour text is automatically copied to the clipboard whenever you exit the app.</string>
+    <string name="auto_copy_active">Auto-copy on exit active</string>
+    <string name="auto_copy_disabled">Auto-copy disabled</string>
+    <string name="recent_copies">Clipboard History</string>
+    <string name="no_recent_copies">No clipboard entries yet</string>
+    <string name="empty_history_subtitle">Items you copy here or in other apps will appear with all lines visible</string>
 
+    <!-- Settings Screen -->
+    <string name="settings_title">Settings</string>
+    <string name="cd_open_settings">Open Settings</string>
+    <string name="cd_navigate_back">Navigate back</string>
+    <string name="cd_delete_item">Delete entry</string>
+    <string name="cd_recopy_item">Copy entry</string>
+    <string name="cd_edit_item">Load into text box</string>
+
+    <string name="storage_banner_title">Grant All Files Access</string>
+    <string name="storage_banner_desc">Required to store settings at /sdcard/.copypad and clipboard XML at /sdcard/.copypad_clipboard.</string>
+    <string name="storage_grant_action">Grant Access</string>
+    <string name="storage_granted">All Files Access Granted</string>
+    <string name="storage_not_granted">All Files Access Not Granted</string>
+    <string name="storage_section_title">Storage &amp; Files</string>
+    <string name="clipboard_section_title">Clipboard &amp; Auto-Copy</string>
+    <string name="editor_section_title">Editor &amp; Display</string>
+    <string name="history_section_title">History Management</string>
+
+    <string name="setting_auto_copy_title">Auto-copy on exit</string>
+    <string name="setting_auto_copy_desc">Copy non-empty text to clipboard whenever you leave the app</string>
+    <string name="setting_capture_external_title">Capture copies from other apps</string>
+    <string name="setting_capture_external_desc">Automatically add text copied in other apps when returning to CopyPad</string>
+    <string name="setting_auto_clear_title">Auto-clear after manual copy</string>
+    <string name="setting_auto_clear_desc">Clear the text box after pressing Copy to Clipboard</string>
+    <string name="setting_trim_copy_title">Trim whitespace on copy</string>
+    <string name="setting_trim_copy_desc">Remove leading and trailing blank spaces before copying</string>
+
+    <string name="setting_font_size_title">Editor font size</string>
+    <string name="setting_show_counts_title">Show word &amp; character count</string>
+    <string name="setting_show_counts_desc">Display live counters at the bottom of the text box</string>
+    <string name="setting_show_tools_title">Show Quick Text Tools on main screen</string>
+    <string name="setting_show_tools_desc">Display uppercase, lowercase, trim, and bullet chips on the home screen</string>
+    <string name="setting_show_actions_title">Show Paste / Clear / Share row</string>
+    <string name="setting_show_actions_desc">Show quick secondary buttons underneath the Copy button</string>
+    <string name="setting_show_metadata_title">Show source &amp; timestamps in list</string>
+    <string name="setting_show_metadata_desc">Show where and when each clipboard item was captured</string>
+
+    <string name="setting_max_history_title">Maximum saved items</string>
+    <string name="setting_ignore_duplicates_title">Avoid duplicate entries</string>
+    <string name="setting_ignore_duplicates_desc">Move matching entries to the top instead of creating duplicates</string>
+    <string name="setting_clear_history_title">Clear clipboard history</string>
+    <string name="setting_reset_defaults_title">Reset settings to defaults</string>
+    <string name="setting_reload_files_title">Reload from /sdcard/</string>
+</resources>

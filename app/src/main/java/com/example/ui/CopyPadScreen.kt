@@ -1,16 +1,14 @@
 package com.example.ui
 
+import android.Manifest
 import android.app.Activity
-import android.content.Context
+import android.os.Build
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,36 +18,36 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -61,8 +59,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SuggestionChip
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -73,10 +69,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -85,13 +79,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
+import com.example.data.StoragePermissionHelper
 import com.example.model.ClippingItem
 import com.example.ui.theme.SuccessGreen
 import com.example.viewmodel.CopyPadViewModel
@@ -104,6 +101,7 @@ import java.util.Locale
 @Composable
 fun CopyPadScreen(
     viewModel: CopyPadViewModel,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -112,12 +110,16 @@ fun CopyPadScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     val currentText by viewModel.text.collectAsState()
-    val isAutoCopyEnabled by viewModel.isAutoCopyEnabled.collectAsState()
+    val settings by viewModel.settings.collectAsState()
     val justCopied by viewModel.justCopied.collectAsState()
     val history by viewModel.history.collectAsState()
+    val hasAllFilesAccess by viewModel.hasAllFilesAccess.collectAsState()
 
-    var showInfoDialog by remember { mutableStateOf(false) }
-    var showMenu by remember { mutableStateOf(false) }
+    val legacyStorageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        viewModel.refreshStorageState(forceReloadFromDisk = true)
+    }
 
     // Intercept Back Press to copy text before exiting
     BackHandler {
@@ -125,11 +127,18 @@ fun CopyPadScreen(
         (context as? Activity)?.finish()
     }
 
-    // Lifecycle observer to catch Home button, App switch, or pause
+    // Lifecycle observer to handle pause/stop auto-copy and resume refresh
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
-                viewModel.handleAppExit(context)
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    viewModel.handleAppExit(context)
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    viewModel.onForegrounded()
+                    viewModel.checkAndCaptureExternalClipboard(context)
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -139,7 +148,9 @@ fun CopyPadScreen(
     }
 
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .imePadding(),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
@@ -172,11 +183,15 @@ fun CopyPadScreen(
                                     modifier = Modifier
                                         .size(7.dp)
                                         .clip(CircleShape)
-                                        .background(if (isAutoCopyEnabled) SuccessGreen else Color.Gray)
+                                        .background(if (settings.autoCopyOnExit) SuccessGreen else Color.Gray)
                                 )
                                 Spacer(modifier = Modifier.width(5.dp))
                                 Text(
-                                    text = if (isAutoCopyEnabled) "Auto-copy on exit active" else "Auto-copy disabled",
+                                    text = if (settings.autoCopyOnExit) {
+                                        stringResource(R.string.auto_copy_active)
+                                    } else {
+                                        stringResource(R.string.auto_copy_disabled)
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -186,48 +201,13 @@ fun CopyPadScreen(
                 },
                 actions = {
                     IconButton(
-                        onClick = { showInfoDialog = true },
-                        modifier = Modifier.testTag("info_button")
+                        onClick = onOpenSettings,
+                        modifier = Modifier.testTag("settings_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Info,
-                            contentDescription = "About Auto-Copy",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(
-                        onClick = { showMenu = true },
-                        modifier = Modifier.testTag("menu_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "More Options"
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = showMenu,
-                        onDismissRequest = { showMenu = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Exit App & Copy") },
-                            leadingIcon = {
-                                Icon(Icons.Default.ContentCopy, contentDescription = null)
-                            },
-                            onClick = {
-                                showMenu = false
-                                viewModel.handleAppExit(context)
-                                (context as? Activity)?.finish()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Clear All Text") },
-                            leadingIcon = {
-                                Icon(Icons.Default.Clear, contentDescription = null)
-                            },
-                            onClick = {
-                                showMenu = false
-                                viewModel.clearText()
-                            }
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = stringResource(R.string.cd_open_settings),
+                            tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 },
@@ -240,37 +220,70 @@ fun CopyPadScreen(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter
         ) {
             val totalHeight = maxHeight
-            // Split screen: top half for the large text box (~42% - 46% of height),
-            // copy button right underneath it, followed by controls and history
-            val textBoxHeight = if (totalHeight > 600.dp) totalHeight * 0.42f else 260.dp
+            // Top half dedicated to the large multi-line text box (~44% of screen height)
+            val textBoxHeight = if (totalHeight > 560.dp) {
+                (totalHeight * 0.44f).coerceIn(240.dp, 460.dp)
+            } else {
+                220.dp
+            }
 
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
+                    .widthIn(max = 680.dp)
                     .padding(horizontal = 16.dp),
                 contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // TOP HALF: Large Text Box
+                // Only show storage permission prompt when All Files Access has not yet been granted
+                if (!hasAllFilesAccess) {
+                    item(key = "storage_permission_banner") {
+                        StorageAccessBanner(
+                            onGrantClick = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                    StoragePermissionHelper.launchAllFilesAccessSettings(context)
+                                } else {
+                                    legacyStorageLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.READ_EXTERNAL_STORAGE,
+                                            Manifest.permission.WRITE_EXTERNAL_STORAGE
+                                        )
+                                    )
+                                }
+                            }
+                        )
+                    }
+                }
+
+                // TOP HALF: Large Multi-line Text Box
                 item(key = "large_text_box") {
                     LargeTextBoxCard(
                         text = currentText,
                         height = textBoxHeight,
+                        fontSizeSp = settings.editorFontSizeSp,
+                        showWordCount = settings.showWordCount,
+                        autoCopyOnExit = settings.autoCopyOnExit,
                         onTextChange = { viewModel.updateText(it) },
                         onClear = { viewModel.clearText() }
                     )
                 }
 
-                // RIGHT UNDERNEATH: Copy Button (prominent M3 primary button)
+                // RIGHT UNDERNEATH: Prominent Copy Button (+ optional Paste / Clear / Share)
                 item(key = "copy_button_section") {
                     CopyButtonSection(
                         text = currentText,
                         justCopied = justCopied,
+                        showSecondaryActions = settings.showSecondaryActions,
                         onCopyClicked = {
-                            val success = viewModel.copyToClipboard(context, "Manual Copy", showToast = false)
+                            val success = viewModel.copyToClipboard(
+                                context = context,
+                                source = "Manual Copy",
+                                showToast = false
+                            )
                             if (success) {
                                 coroutineScope.launch {
                                     snackbarHostState.showSnackbar("Copied to clipboard!")
@@ -283,31 +296,26 @@ fun CopyPadScreen(
                     )
                 }
 
-                // Auto-Copy Status Card
-                item(key = "auto_copy_card") {
-                    AutoCopyStatusCard(
-                        isEnabled = isAutoCopyEnabled,
-                        hasText = currentText.isNotEmpty(),
-                        onToggle = { viewModel.setAutoCopyEnabled(it) }
-                    )
+                // Optional Quick Text Tools (off by default to keep front screen uncluttered; toggle in Settings)
+                if (settings.showQuickTools) {
+                    item(key = "text_tools") {
+                        TextTransformTools(
+                            hasText = currentText.isNotEmpty(),
+                            onUpperCase = { viewModel.transformUpperCase() },
+                            onLowerCase = { viewModel.transformLowerCase() },
+                            onTitleCase = { viewModel.transformTitleCase() },
+                            onTrimSpaces = { viewModel.transformTrimWhitespace() },
+                            onAddBullets = { viewModel.transformAddBullets() }
+                        )
+                    }
                 }
 
-                // Quick Text Tools
-                item(key = "text_tools") {
-                    TextTransformTools(
-                        hasText = currentText.isNotEmpty(),
-                        onUpperCase = { viewModel.transformUpperCase() },
-                        onLowerCase = { viewModel.transformLowerCase() },
-                        onTitleCase = { viewModel.transformTitleCase() },
-                        onTrimSpaces = { viewModel.transformTrimWhitespace() },
-                        onAddBullets = { viewModel.transformAddBullets() }
-                    )
-                }
-
-                // Recent Clippings History Header
+                // Clipboard History Header
                 item(key = "history_header") {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -331,17 +339,6 @@ fun CopyPadScreen(
                                     text = "(${history.size})",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        if (history.isNotEmpty()) {
-                            TextButton(
-                                onClick = { viewModel.clearAllHistory() },
-                                modifier = Modifier.testTag("clear_history_button")
-                            ) {
-                                Text(
-                                    text = "Clear",
-                                    style = MaterialTheme.typography.labelMedium
                                 )
                             }
                         }
@@ -378,9 +375,9 @@ fun CopyPadScreen(
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = "Text copied manually or on exit will appear here",
+                                        text = stringResource(R.string.empty_history_subtitle),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
                                     )
                                 }
                             }
@@ -390,18 +387,23 @@ fun CopyPadScreen(
                     items(items = history, key = { it.id }) { item ->
                         HistoryClippingCard(
                             item = item,
+                            showMetadata = settings.showItemMetadata,
                             onRestore = {
                                 viewModel.restoreItem(item)
                                 coroutineScope.launch {
-                                    snackbarHostState.showSnackbar("Restored to text box")
+                                    snackbarHostState.showSnackbar("Loaded into text box")
                                 }
                             },
                             onCopyAgain = {
-                                viewModel.updateText(item.text)
-                                viewModel.copyToClipboard(context, "History Re-copy", showToast = false)
-                                coroutineScope.launch {
-                                    snackbarHostState.showSnackbar("Copied to clipboard!")
+                                val copied = viewModel.copyHistoryItem(context, item)
+                                if (copied) {
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar("Copied to clipboard!")
+                                    }
                                 }
+                            },
+                            onDelete = {
+                                viewModel.deleteHistoryItem(item.id)
                             }
                         )
                     }
@@ -409,63 +411,79 @@ fun CopyPadScreen(
             }
         }
     }
+}
 
-    if (showInfoDialog) {
-        AlertDialog(
-            onDismissRequest = { showInfoDialog = false },
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.Info,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("How Auto-Copy Works")
-                }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "CopyPad is designed for seamless, friction-free note-taking and clipboard transfer.",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Text(
-                        text = "• Whenever you exit CopyPad—by pressing Home, swiping to switch apps, or tapping Back—any text in the top box is automatically copied to your clipboard.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Text(
-                        text = "• You can also tap the prominent \"Copy to Clipboard\" button right below the text box at any time.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Text(
-                        text = "• Your draft is safely saved on your device so you never lose your thoughts.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showInfoDialog = false }) {
-                    Text("Got it")
-                }
-            }
+@Composable
+private fun StorageAccessBanner(
+    onGrantClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("storage_permission_banner"),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer
         )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.FolderOpen,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                modifier = Modifier.size(22.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.storage_banner_title),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                )
+                Text(
+                    text = stringResource(R.string.storage_banner_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.9f)
+                )
+            }
+            TextButton(
+                onClick = onGrantClick,
+                modifier = Modifier.testTag("banner_grant_access_button")
+            ) {
+                Text(
+                    text = stringResource(R.string.storage_grant_action),
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
     }
 }
 
 /**
- * Large Text Box occupying the top half of the screen.
+ * Large Multi-Line Text Box occupying the top half of the screen.
  */
 @Composable
 fun LargeTextBoxCard(
     text: String,
-    height: androidx.compose.ui.unit.Dp,
+    height: Dp,
+    fontSizeSp: Int,
+    showWordCount: Boolean,
+    autoCopyOnExit: Boolean,
     onTextChange: (String) -> Unit,
     onClear: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val wordCount = remember(text) {
         if (text.isBlank()) 0 else text.trim().split("\\s+".toRegex()).size
+    }
+    val lineCount = remember(text) {
+        if (text.isEmpty()) 0 else text.count { it == '\n' } + 1
     }
     val charCount = text.length
 
@@ -493,15 +511,23 @@ fun LargeTextBoxCard(
                 TextField(
                     value = text,
                     onValueChange = onTextChange,
+                    singleLine = false,
+                    maxLines = Int.MAX_VALUE,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = ImeAction.Default
+                    ),
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("main_text_input"),
                     placeholder = {
                         Text(
                             text = stringResource(R.string.text_placeholder),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                            lineHeight = 22.sp
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = fontSizeSp.sp,
+                                lineHeight = (fontSizeSp + 8).sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
                         )
                     },
                     colors = TextFieldDefaults.colors(
@@ -512,8 +538,9 @@ fun LargeTextBoxCard(
                         unfocusedIndicatorColor = Color.Transparent
                     ),
                     textStyle = MaterialTheme.typography.bodyLarge.copy(
-                        color = MaterialTheme.colorScheme.onSurface,
-                        lineHeight = 24.sp
+                        fontSize = fontSizeSp.sp,
+                        lineHeight = (fontSizeSp + 8).sp,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 )
 
@@ -522,19 +549,18 @@ fun LargeTextBoxCard(
                         onClick = onClear,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .size(32.dp)
                             .testTag("inline_clear_button")
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(24.dp)
+                                .size(28.dp)
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.surfaceVariant),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Clear,
-                                contentDescription = "Clear Text",
+                                contentDescription = stringResource(R.string.clear_text),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -543,35 +569,36 @@ fun LargeTextBoxCard(
                 }
             }
 
-            // Word count and Character count chip bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            if (showWordCount) {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "$wordCount ${if (wordCount == 1) "word" else "words"} • $charCount chars",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "$lineCount ${if (lineCount == 1) "line" else "lines"} • $wordCount ${if (wordCount == 1) "word" else "words"} • $charCount chars",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
 
-                if (text.isNotEmpty()) {
-                    Text(
-                        text = "Auto-copies on exit",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = SuccessGreen,
-                        fontWeight = FontWeight.Medium
-                    )
+                    if (text.isNotEmpty() && autoCopyOnExit) {
+                        Text(
+                            text = "Copies on exit",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SuccessGreen,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
             }
         }
@@ -579,12 +606,13 @@ fun LargeTextBoxCard(
 }
 
 /**
- * Prominent Copy Button and quick action row right underneath the text box.
+ * Prominent Copy Button and optional quick action row right underneath the text box.
  */
 @Composable
 fun CopyButtonSection(
     text: String,
     justCopied: Boolean,
+    showSecondaryActions: Boolean,
     onCopyClicked: () -> Unit,
     onPasteClicked: () -> Unit,
     onClearClicked: () -> Unit,
@@ -601,7 +629,6 @@ fun CopyButtonSection(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Main Copy Button right underneath the large text box
         Button(
             onClick = onCopyClicked,
             modifier = Modifier
@@ -638,149 +665,79 @@ fun CopyButtonSection(
             }
         }
 
-        // Secondary quick actions row directly below the copy button
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FilledTonalButton(
-                onClick = onPasteClicked,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp)
-                    .testTag("paste_button"),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.ContentPaste,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = stringResource(R.string.paste_from_clipboard),
-                    style = MaterialTheme.typography.labelLarge
-                )
-            }
-
-            OutlinedButton(
-                onClick = onClearClicked,
-                enabled = text.isNotEmpty(),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp)
-                    .testTag("clear_button"),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Clear,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = stringResource(R.string.clear_text),
-                    style = MaterialTheme.typography.labelLarge
-                )
-            }
-
-            OutlinedButton(
-                onClick = onShareClicked,
-                enabled = text.isNotEmpty(),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp)
-                    .testTag("share_button"),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Share,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = stringResource(R.string.share_text),
-                    style = MaterialTheme.typography.labelLarge
-                )
-            }
-        }
-    }
-}
-
-/**
- * Visual status card reassuring the user that exiting copies text to clipboard.
- */
-@Composable
-fun AutoCopyStatusCard(
-    isEnabled: Boolean,
-    hasText: Boolean,
-    onToggle: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("auto_copy_status_card"),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isEnabled) {
-                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-            }
-        )
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
+        if (showSecondaryActions) {
             Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Box(
+                FilledTonalButton(
+                    onClick = onPasteClicked,
                     modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(if (isEnabled) SuccessGreen else Color.Gray)
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column {
-                    Text(
-                        text = if (isEnabled) "Auto-Copy on Exit: ON" else "Auto-Copy on Exit: OFF",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("paste_button"),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ContentPaste,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
                     )
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (isEnabled) {
-                            if (hasText) "Ready! Exiting now will copy text." else "Type anything to copy on exit."
-                        } else {
-                            "Enable to auto-copy text when leaving app."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = stringResource(R.string.paste_from_clipboard),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onClearClicked,
+                    enabled = text.isNotEmpty(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("clear_button"),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Clear,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.clear_text),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onShareClicked,
+                    enabled = text.isNotEmpty(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("share_button"),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Share,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.share_text),
+                        style = MaterialTheme.typography.labelLarge
                     )
                 }
             }
-            Switch(
-                checked = isEnabled,
-                onCheckedChange = onToggle,
-                modifier = Modifier.testTag("auto_copy_toggle"),
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = MaterialTheme.colorScheme.primary,
-                    checkedTrackColor = MaterialTheme.colorScheme.primaryContainer
-                )
-            )
         }
     }
 }
 
 /**
- * Text Transformation Tools (uppercase, lowercase, bullet points, etc.).
+ * Optional Text Transformation Tools (enabled via Settings).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -846,18 +803,31 @@ fun TextTransformTools(
 }
 
 /**
- * Single clipping card in history.
+ * Clipboard entry card displaying ALL lines in full without truncation.
  */
 @Composable
 fun HistoryClippingCard(
     item: ClippingItem,
+    showMetadata: Boolean,
     onRestore: () -> Unit,
     onCopyAgain: () -> Unit,
+    onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val formattedTime = remember(item.timestamp) {
         val sdf = SimpleDateFormat("h:mm a • MMM d", Locale.getDefault())
         sdf.format(Date(item.timestamp))
+    }
+
+    val badgeContainerColor = when {
+        item.source.contains("Other App", ignoreCase = true) -> MaterialTheme.colorScheme.secondaryContainer
+        item.source.contains("Exit", ignoreCase = true) -> MaterialTheme.colorScheme.tertiaryContainer
+        else -> MaterialTheme.colorScheme.primaryContainer
+    }
+    val badgeContentColor = when {
+        item.source.contains("Other App", ignoreCase = true) -> MaterialTheme.colorScheme.onSecondaryContainer
+        item.source.contains("Exit", ignoreCase = true) -> MaterialTheme.colorScheme.onTertiaryContainer
+        else -> MaterialTheme.colorScheme.onPrimaryContainer
     }
 
     Card(
@@ -875,82 +845,101 @@ fun HistoryClippingCard(
                 .fillMaxWidth()
                 .padding(14.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(
-                                if (item.source.contains("Exit")) {
-                                    MaterialTheme.colorScheme.tertiaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                }
+            if (showMetadata) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(badgeContainerColor)
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = item.source,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = badgeContentColor
                             )
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = item.source,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.Medium
-                            ),
-                            color = if (item.source.contains("Exit")) {
-                                MaterialTheme.colorScheme.onTertiaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            }
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = formattedTime,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                Row {
-                    IconButton(
-                        onClick = onCopyAgain,
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.ContentCopy,
-                            contentDescription = "Re-copy",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
+                            text = formattedTime,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
+                Spacer(modifier = Modifier.height(8.dp))
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
+            // Show full multi-line content with no maxLines limit or ellipsis truncation
             Text(
                 text = item.text,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onSurface
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    lineHeight = 22.sp
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("history_item_text_${item.id}")
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 TextButton(
                     onClick = onRestore,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                 ) {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = stringResource(R.string.cd_edit_item),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "Edit in box",
+                        text = "Edit",
                         style = MaterialTheme.typography.labelMedium
+                    )
+                }
+
+                TextButton(
+                    onClick = onCopyAgain,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ContentCopy,
+                        contentDescription = stringResource(R.string.cd_recopy_item),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Copy",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.testTag("delete_history_item_${item.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DeleteOutline,
+                        contentDescription = stringResource(R.string.cd_delete_item),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
