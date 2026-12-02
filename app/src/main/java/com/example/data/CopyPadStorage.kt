@@ -314,18 +314,25 @@ class CopyPadStorage(
     }
 
     /**
-     * Strips illegal XML 1.0 control characters while preserving tabs, newlines,
-     * carriage returns, and all valid Unicode text.
+     * Strips illegal XML 1.0 control characters and unpaired surrogates while preserving
+     * tabs, newlines, carriage returns, and all valid Unicode code points (including emojis).
      */
     private fun sanitizeXmlText(input: String): String {
         val sb = StringBuilder(input.length)
-        for (ch in input) {
-            val code = ch.code
-            val isValid = code == 0x9 || code == 0xA || code == 0xD ||
-                (code in 0x20..0xD7FF) || (code in 0xE000..0xFFFD)
-            if (isValid) {
-                sb.append(ch)
+        var i = 0
+        while (i < input.length) {
+            val codePoint = input.codePointAt(i)
+            val charCount = Character.charCount(codePoint)
+            val isValidXmlChar = codePoint == 0x9 ||
+                codePoint == 0xA ||
+                codePoint == 0xD ||
+                (codePoint in 0x20..0xD7FF) ||
+                (codePoint in 0xE000..0xFFFD) ||
+                (codePoint in 0x10000..0x10FFFF)
+            if (isValidXmlChar) {
+                sb.appendCodePoint(codePoint)
             }
+            i += charCount
         }
         return sb.toString()
     }

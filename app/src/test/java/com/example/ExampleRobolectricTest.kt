@@ -124,4 +124,32 @@ class ExampleRobolectricTest {
         val capturedAgain = viewModel.checkAndCaptureExternalClipboard(context)
         assertFalse(capturedAgain)
     }
+
+    @Test
+    fun `emojis and zwj sequences are preserved in clipboard xml`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val tempDir = File(context.cacheDir, "test_emoji_${System.nanoTime()}").apply { mkdirs() }
+        val settingsFile = File(tempDir, ".copypad")
+        val clipboardFile = File(tempDir, ".copypad_clipboard")
+
+        val storage = CopyPadStorage(
+            context = context,
+            externalSettingsFile = settingsFile,
+            externalClipboardFile = clipboardFile,
+            permissionCheck = { true }
+        )
+
+        val emojiText = "Hello 😀🚀🎉\nThumbs 👍🏽 Family 👨‍👩‍👧‍👦 Flag 🇺🇸\nHearts ❤️✨"
+        val item = ClippingItem(
+            id = "emoji_1",
+            text = emojiText,
+            timestamp = 1700000000000L,
+            source = "Manual Copy"
+        )
+
+        assertTrue(storage.saveClipboardHistory(listOf(item)))
+        val loaded = storage.loadClipboardHistory()
+        assertEquals(1, loaded.size)
+        assertEquals(emojiText, loaded[0].text)
+    }
 }
